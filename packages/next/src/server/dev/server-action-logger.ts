@@ -28,6 +28,9 @@ function formatArg(arg: unknown): string {
  * Format arguments array to a string for display
  */
 export function formatArgs(args: unknown[]): string {
+  if (!Array.isArray(args)) {
+    return formatArg(args)
+  }
   return args.map((a) => formatArg(a)).join(', ')
 }
 

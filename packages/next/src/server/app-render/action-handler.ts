@@ -922,11 +922,15 @@ export async function handleAction({
                 )
               }
 
-              boundActionArguments = await decodeReply<unknown[]>(
-                formData,
-                serverModuleMap,
-                { temporaryReferences }
-              )
+              try {
+                boundActionArguments = await decodeReply<unknown[]>(
+                  formData,
+                  serverModuleMap,
+                  { temporaryReferences }
+                )
+              } catch (err) {
+                return handleUnrecognizedAction(err, 400)
+              }
             } else {
               // Multipart POST, but not a fetch action.
               // Potentially an MPA action, we have to try decoding it to check.
@@ -1021,11 +1025,15 @@ export async function handleAction({
 
             const actionData = Buffer.concat(chunks).toString('utf-8')
 
-            boundActionArguments = await decodeReply<unknown[]>(
-              actionData,
-              serverModuleMap,
-              { temporaryReferences }
-            )
+            try {
+              boundActionArguments = await decodeReply<unknown[]>(
+                actionData,
+                serverModuleMap,
+                { temporaryReferences }
+              )
+            } catch (err) {
+              return handleUnrecognizedAction(err, 400)
+            }
           }
         } else if (
           // The type check here ensures that `req` is correctly typed, and the
@@ -1102,6 +1110,7 @@ export async function handleAction({
               })
 
               const abortController = new AbortController()
+              let isDecodeError = false
               try {
                 ;[, boundActionArguments] = await Promise.all([
                   pipeline(body, sizeLimitTransform, busboy, {
@@ -1109,10 +1118,21 @@ export async function handleAction({
                   }),
                   decodeReplyFromBusboy<unknown[]>(busboy, serverModuleMap, {
                     temporaryReferences,
+                  }).catch((err) => {
+                    isDecodeError = true
+                    throw err
                   }),
                 ])
               } catch (err) {
                 abortController.abort()
+                const { ApiError } =
+                  require('../api-utils') as typeof import('../api-utils')
+                // A malformed encoded argument list is a bad request. Body
+                // errors (e.g. the size limit) also reject the decoded reply,
+                // so they are rethrown as before.
+                if (isDecodeError && !(err instanceof ApiError)) {
+                  return handleUnrecognizedAction(err, 400)
+                }
                 throw err
               }
             } else {
@@ -1230,14 +1250,25 @@ export async function handleAction({
 
             const actionData = Buffer.concat(chunks).toString('utf-8')
 
-            boundActionArguments = await decodeReply<unknown[]>(
-              actionData,
-              serverModuleMap,
-              { temporaryReferences }
-            )
+            try {
+              boundActionArguments = await decodeReply<unknown[]>(
+                actionData,
+                serverModuleMap,
+                { temporaryReferences }
+              )
+            } catch (err) {
+              return handleUnrecognizedAction(err, 400)
+            }
           }
         } else {
           throw new Error('Invariant: Unknown request type.')
+        }
+
+        if (!Array.isArray(boundActionArguments)) {
+          return handleUnrecognizedAction(
+            new Error('Invalid Server Action arguments.'),
+            400
+          )
         }
 
         // actions.js

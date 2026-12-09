@@ -129,6 +129,76 @@ describe('unrecognized server actions', () => {
   })
 
   describe.each(['nodejs', 'edge'])(
+    'should reject a server action with malformed arguments - %s',
+    (runtime) => {
+      const pathname = `/${runtime}/malformed-arguments`
+
+      const getActionId = async () => {
+        const $ = await next.render$(pathname)
+        return $('#action-id').text()
+      }
+
+      const postAction = async (
+        actionId: string,
+        encodedArgs: string,
+        encoding: 'plaintext' | 'multipart'
+      ) => {
+        let body: string | FormData = encodedArgs
+        if (encoding === 'multipart') {
+          body = new FormData()
+          body.append('0', encodedArgs)
+        }
+        return next.fetch(pathname, {
+          method: 'POST',
+          headers: {
+            'next-action': actionId,
+            ...(encoding === 'plaintext'
+              ? { 'content-type': 'text/plain;charset=UTF-8' }
+              : undefined),
+          },
+          body,
+        })
+      }
+
+      it('should call the action with a valid argument list', async () => {
+        const actionId = await getActionId()
+        const res = await postAction(actionId, '[]', 'plaintext')
+
+        expect(res.status).toBe(200)
+        if (!isNextDeploy) {
+          await retry(async () =>
+            expect(getLogs()).toInclude('malformed-arguments action called 0')
+          )
+        }
+      })
+
+      it.each([
+        { description: 'a number', encodedArgs: '1'.repeat(44) },
+        { description: 'invalid JSON', encodedArgs: 'ZAP%n%s' },
+      ])(
+        'should respond with 400 when the argument list is $description',
+        async ({ encodedArgs }) => {
+          const actionId = await getActionId()
+
+          for (const encoding of ['plaintext', 'multipart'] as const) {
+            const res = await postAction(actionId, encodedArgs, encoding)
+
+            expect(res.status).toBe(400)
+            expect(await res.text()).toBe('Invalid Server Action request.')
+          }
+
+          if (!isNextDeploy) {
+            const cliOutput = getLogs()
+            expect(cliOutput).not.toContain('malformed-arguments action called')
+            expect(cliOutput).not.toContain('TypeError')
+            expect(cliOutput).not.toContain('uncaughtException')
+          }
+        }
+      )
+    }
+  )
+
+  describe.each(['nodejs', 'edge'])(
     'should error and log a warning when submitting a server action with an unrecognized ID - %s',
     (runtime) => {
       it.each([
